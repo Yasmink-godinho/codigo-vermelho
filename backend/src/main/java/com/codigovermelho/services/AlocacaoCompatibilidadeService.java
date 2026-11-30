@@ -189,7 +189,7 @@ public class AlocacaoCompatibilidadeService {
             else { lote.setQuantidade(lote.getQuantidade() - retirar); loteRepository.save(lote); }
             restante -= retirar;
         }
-        req.setStatus(StatusRequisicao.ATENDIDA);
+        req.marcarAtendida();
         return requisicaoRepository.save(req);
     }
 

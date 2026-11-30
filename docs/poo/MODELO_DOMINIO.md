@@ -51,7 +51,6 @@ Alerta
 ---
 
 ## 📎 Vocabulário oficial do projeto
-
 Esta tabela define os nomes que devem ser usados de forma consistente em **código, documentação, diagramas e histórias de usuário**:
 
 | Conceito (Modelo de Domínio) | Nome oficial | Representação no Modelo de Dados (ERD) |
@@ -63,3 +62,21 @@ Esta tabela define os nomes que devem ser usados de forma consistente em **códi
 | Tipo de hemocomponente | `ComponenteSanguineo` | Enum `componente` |
 
 > ⚠️ Anteriormente havia inconsistência entre documentos: o modelo de domínio usava o termo **"Bolsa"** enquanto o ERD usava **"Lote"**. Ficou definido que o termo oficial do projeto é **Lote** — não existe, no escopo atual do sistema, uma relação de "um lote contém várias bolsas individuais"; cada lote já representa uma quantidade de um mesmo tipo sanguíneo, componente e validade. Todos os documentos foram atualizados para refletir isso.
+
+## Organização do contexto Atendimento no código
+
+O fluxo de emissão e atendimento de requisições está organizado em
+`com.codigovermelho.atendimento`: `apresentacao` mantém a API, `negocio.aplicacao`
+coordena o caso de uso `AtenderRequisicao` por ports, `negocio.dominio` contém o
+agregado `Requisicao` e seus valores (`Volume`, `Urgencia`, `StatusRequisicao`,
+`TipoSanguineo`, `ComponenteSanguineo` e `Alocacao`), e `dados` implementa os
+adapters para JPA, estoque, roteirização e transferência. As entidades JPA
+existentes permanecem como modelos de persistência/compatibilidade, mapeados fora
+do domínio.
+
+No atendimento de uma requisição, a compatibilidade ABO/Rh e o volume integral
+são validados antes da roteirização; a reserva FEFO só ocorre após uma rota
+válida. O fluxo permanece na transação de criação da transferência, de modo que
+uma falha posterior reverte as alterações de estoque e estado. O valor de
+`Volume` exige positividade; o limite operacional aplicado neste fluxo é a
+cobertura exata do volume solicitado, sem introduzir um teto numérico novo.

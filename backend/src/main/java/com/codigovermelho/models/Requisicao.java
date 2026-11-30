@@ -134,11 +134,23 @@ public class Requisicao {
 
     public StatusRequisicao getStatus() { return status; }
 
-    public void setStatus(StatusRequisicao status) {
+    public void alterarStatus(StatusRequisicao status) {
         if (status == null) {
             throw new IllegalArgumentException("Status e obrigatorio");
         }
+        if (this.status == StatusRequisicao.ATENDIDA || status == StatusRequisicao.ATENDIDA) {
+            throw new IllegalArgumentException("O status ATENDIDA so pode ser definido ao registrar uma alocacao.");
+        }
         this.status = status;
+    }
+
+    public void marcarAtendida() {
+        if (this.status != StatusRequisicao.PENDENTE
+                && this.status != StatusRequisicao.EM_ANALISE
+                && this.status != StatusRequisicao.APROVADA) {
+            throw new IllegalArgumentException("Requisicao nao pode ser atendida no status " + this.status + ".");
+        }
+        this.status = StatusRequisicao.ATENDIDA;
     }
 
     public String getObservacoes() { return observacoes; }
