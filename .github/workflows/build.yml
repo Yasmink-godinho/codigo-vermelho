@@ -1,10 +1,9 @@
 name: CI/CD - Código Vermelho
 
 # Em Pull Request: roda so os testes (gate — PR com teste vermelho nao pode mergear).
-# Em push na main (apos o merge): testes -> imagem -> deploy, nessa ordem.
+# Em qualquer push: roda os testes. Na main: testes -> imagem -> deploy, nessa ordem.
 on:
   push:
-    branches: [ main ]
   pull_request:
     branches: [ main ]
 

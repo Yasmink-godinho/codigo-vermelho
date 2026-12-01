@@ -785,12 +785,34 @@ export async function buscarAlertasTermicosApi(): Promise<AlertaTermicoAPI[]> {
 // Histórico de leituras de uma transferência — GET /api/v1/transferencias/{id}/telemetria.
 export async function buscarTelemetriaApi(transferenciaId: number | string): Promise<any[]> {
   try {
+    if (!transferenciaId) return [];
+    const url = `${API_BASE_URL}/transferencias/${transferenciaId}/telemetria`;
+    const res = await fetch(url);
     const res = await fetch(`${API_BASE_URL}/transferencias/${transferenciaId}/telemetria`);
     if (res.ok) return await res.json();
   } catch (e) {
     console.warn("Backend offline ao buscar telemetria.");
   }
   return [];
+}
+
+export interface AlertaTermicoAPI {
+  id: number;
+  transferenciaId: number;
+  codigoTransferencia: string;
+  leituraId: number;
+  temperatura: number;
+  nivel: "NORMAL" | "ATENCAO" | "CRITICO" | "RISCO_VENCIMENTO";
+  mensagem: string;
+  dataHora: string;
+}
+
+export async function listarAlertasTermicosApi(): Promise<AlertaTermicoAPI[]> {
+  const response = await fetch(`${API_BASE_URL}/alertas-termicos`, {
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) throw new Error(`Falha ao consultar alertas térmicos (${response.status})`);
+  return response.json();
 }
 
 // ─── US10: monitoramento real da API ─────────────────────────────────────────

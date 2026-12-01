@@ -2,10 +2,14 @@ package com.codigovermelho.services;
 
 import com.codigovermelho.controllers.dto.AtualizarRequisicaoRequest;
 import com.codigovermelho.controllers.dto.NovaRequisicaoRequest;
-import com.codigovermelho.models.Instituicao;
 import com.codigovermelho.models.Requisicao;
 import com.codigovermelho.models.enums.NivelUrgencia;
 import com.codigovermelho.models.enums.StatusRequisicao;
+import com.codigovermelho.atendimento.dados.RequisicaoMapper;
+import com.codigovermelho.atendimento.negocio.aplicacao.EmitirRequisicao;
+import com.codigovermelho.atendimento.negocio.dominio.ComponenteSanguineo;
+import com.codigovermelho.atendimento.negocio.dominio.TipoSanguineo;
+import com.codigovermelho.atendimento.negocio.dominio.Urgencia;
 import com.codigovermelho.observabilidade.MetricasNegocio;
 import com.codigovermelho.repositories.InstituicaoRepository;
 import com.codigovermelho.repositories.RequisicaoRepository;
@@ -18,6 +22,12 @@ import java.util.NoSuchElementException;
 @Service
 public class RequisicaoService {
     private final RequisicaoRepository requisicaoRepository;
+    private final EmitirRequisicao emitirRequisicao;
+
+    public RequisicaoService(RequisicaoRepository requisicaoRepository,
+                             EmitirRequisicao emitirRequisicao) {
+        this.requisicaoRepository = requisicaoRepository;
+        this.emitirRequisicao = emitirRequisicao;
     private final InstituicaoRepository instituicaoRepository;
     private final MetricasNegocio metricasNegocio;
 
@@ -29,16 +39,19 @@ public class RequisicaoService {
         this.metricasNegocio = metricasNegocio;
     }
 
-    /**
-     * Metodo original mantido (assinatura por parametros soltos), usado
-     * pelos testes existentes de RequisicaoService/Controller. O novo
-     * metodo emitir(NovaRequisicaoRequest) abaixo e so uma sobrecarga que
-     * usa o DTO validado, delegando para este mesmo metodo.
-     */
+    /** Fachada legada; mantém a assinatura usada por integrações existentes. */
     @Transactional
     public Requisicao emitir(Long instituicaoId, com.codigovermelho.models.enums.TipoSanguineo tipoSanguineo,
                              com.codigovermelho.models.enums.TipoComponente componente,
                              Integer volume, NivelUrgencia nivelUrgencia, String observacoes) {
+        if (tipoSanguineo == null || componente == null || volume == null || nivelUrgencia == null) {
+            throw new IllegalArgumentException("Tipo sanguineo, componente, volume e urgencia sao obrigatorios.");
+        }
+        var criada = emitirRequisicao.executar(new EmitirRequisicao.Comando(instituicaoId,
+                TipoSanguineo.valueOf(tipoSanguineo.name()), ComponenteSanguineo.valueOf(componente.name()),
+                volume, Urgencia.valueOf(nivelUrgencia.name()), observacoes));
+        return requisicaoRepository.findById(criada.id())
+                .orElseThrow(() -> new NoSuchElementException("Requisicao nao encontrada: " + criada.id()));
         Instituicao instituicao = instituicaoRepository.findById(instituicaoId)
                 .orElseThrow(() -> new NoSuchElementException("Instituicao nao encontrada: " + instituicaoId));
 
@@ -48,15 +61,15 @@ public class RequisicaoService {
         return salva;
     }
 
-    /**
-     * Sobrecarga que aceita o DTO validado (@Valid ja rodou no Controller
-     * antes de chegar aqui). Mantida separada do metodo acima para nao
-     * quebrar quem ja chama a versao antiga.
-     */
     @Transactional
     public Requisicao emitir(NovaRequisicaoRequest request) {
         return emitir(request.instituicaoId(), request.tipoSanguineo(), request.componente(),
                 request.volume(), request.nivelUrgencia(), request.observacoes());
+    }
+
+    @Transactional
+    public Requisicao atualizarStatus(Long id, AtualizarRequisicaoRequest request) {
+        return atualizarStatus(id, request.status());
     }
 
     @Transactional(readOnly = true)
@@ -81,22 +94,19 @@ public class RequisicaoService {
                 .orElseThrow(() -> new NoSuchElementException("Requisicao nao encontrada: " + id));
     }
 
-    /**
-     * Atualiza o status de uma requisicao (ex: PENDENTE -> APROVADA).
-     * Nao ha regra de transicao restrita aqui de proposito (ex: impedir
-     * pular de PENDENTE direto para ATENDIDA) - se o time quiser essa
-     * regra de negocio, e um bom proximo passo para o Service.
-     */
+    /** Atualiza estados administrativos; ATENDIDA só é definida pelo fluxo de alocação. */
     @Transactional
-    public Requisicao atualizarStatus(Long id, AtualizarRequisicaoRequest request) {
+    public Requisicao atualizarStatus(Long id, StatusRequisicao novoStatus) {
         Requisicao requisicao = buscarPorId(id);
-        if (request.status() == StatusRequisicao.ATENDIDA) {
+        if (novoStatus == StatusRequisicao.ATENDIDA) {
             throw new IllegalArgumentException("Uma requisicao so pode ser marcada como ATENDIDA pela criacao transacional de uma transferencia compativel.");
         }
         if (requisicao.getStatus() == StatusRequisicao.ATENDIDA) {
             throw new IllegalArgumentException("Uma requisicao ATENDIDA nao pode ter seu status alterado.");
         }
-        requisicao.setStatus(request.status());
+        RequisicaoMapper.paraDominio(requisicao).alterarStatus(
+                com.codigovermelho.atendimento.negocio.dominio.StatusRequisicao.valueOf(novoStatus.name()));
+        requisicao.alterarStatus(novoStatus);
         return requisicaoRepository.save(requisicao);
     }
 

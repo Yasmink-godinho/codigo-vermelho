@@ -1,4 +1,4 @@
-package com.codigovermelho.controllers;
+package com.codigovermelho.atendimento.apresentacao;
 
 import com.codigovermelho.controllers.dto.AtualizarRequisicaoRequest;
 import com.codigovermelho.controllers.dto.NovaRequisicaoRequest;
@@ -26,7 +26,8 @@ public class RequisicaoController {
 
     @PostMapping
     public ResponseEntity<RequisicaoResponse> emitir(@Valid @RequestBody NovaRequisicaoRequest request) {
-        Requisicao requisicao = requisicaoService.emitir(request);
+        Requisicao requisicao = requisicaoService.emitir(request.instituicaoId(), request.tipoSanguineo(),
+                request.componente(), request.volume(), request.nivelUrgencia(), request.observacoes());
         return ResponseEntity.status(HttpStatus.CREATED).body(RequisicaoResponse.fromEntity(requisicao));
     }
 
@@ -51,7 +52,7 @@ public class RequisicaoController {
     @PatchMapping("/{id}")
     public ResponseEntity<RequisicaoResponse> atualizarStatus(
             @PathVariable Long id, @Valid @RequestBody AtualizarRequisicaoRequest request) {
-        return ResponseEntity.ok(RequisicaoResponse.fromEntity(requisicaoService.atualizarStatus(id, request)));
+        return ResponseEntity.ok(RequisicaoResponse.fromEntity(requisicaoService.atualizarStatus(id, request.status())));
     }
 
     @DeleteMapping("/{id}")
