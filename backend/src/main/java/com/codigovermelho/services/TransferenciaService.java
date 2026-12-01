@@ -5,6 +5,9 @@ import com.codigovermelho.atendimento.negocio.dominio.ComponenteSanguineo;
 import com.codigovermelho.controllers.dto.NovaTransferenciaRequest;
 import com.codigovermelho.models.Transferencia;
 import com.codigovermelho.atendimento.negocio.dominio.TipoSanguineo;
+import com.codigovermelho.models.Requisicao;
+import com.codigovermelho.observabilidade.MetricasNegocio;
+import com.codigovermelho.repositories.InstituicaoRepository;
 import com.codigovermelho.repositories.TransferenciaRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,15 +26,33 @@ public class TransferenciaService {
     public TransferenciaService(TransferenciaRepository transferenciaRepository,
                                 AlocacaoCompatibilidadeService alocacaoCompatibilidadeService,
                                 AtenderRequisicao atenderRequisicao) {
+    private final MetricasNegocio metricasNegocio;
+
+    public TransferenciaService(TransferenciaRepository transferenciaRepository,
+                                InstituicaoRepository instituicaoRepository,
+                                RotaService rotaService,
+                                AlocacaoCompatibilidadeService alocacaoCompatibilidadeService,
+                                MetricasNegocio metricasNegocio) {
         this.transferenciaRepository = transferenciaRepository;
         this.alocacaoCompatibilidadeService = alocacaoCompatibilidadeService;
         this.atenderRequisicao = atenderRequisicao;
+        this.metricasNegocio = metricasNegocio;
     }
 
+    // Observabilidade: a criacao inteira vira o span "criacao-transferencia", com o span
+    // "calculo-rota" dentro dele (HTTP -> criacao-transferencia -> calculo-rota).
     @Transactional
     public Transferencia criar(NovaTransferenciaRequest request) {
         // Preserva o contrato HTTP de incompatibilidade e seus lotes alternativos.
         alocacaoCompatibilidadeService.validarParaTransferencia(
+        Transferencia criada = metricasNegocio.observarCriacaoTransferencia(() -> criarTransferencia(request));
+        metricasNegocio.transferenciaCriada(criada);
+        return criada;
+    }
+
+    private Transferencia criarTransferencia(NovaTransferenciaRequest request) {
+        // 1) Valida requisicao, destino e compatibilidade (409 se incompativel) SEM alterar nada.
+        Requisicao requisicao = alocacaoCompatibilidadeService.validarParaTransferencia(
                 request.requisicaoId(), request.origemId(), request.destinoId(), request.tipoSanguineo(),
                 request.componente(), request.quantidade());
         Long transferenciaId = atenderRequisicao.executar(new AtenderRequisicao.Comando(
