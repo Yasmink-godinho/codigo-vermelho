@@ -11,7 +11,6 @@ import com.codigovermelho.atendimento.negocio.dominio.ComponenteSanguineo;
 import com.codigovermelho.atendimento.negocio.dominio.TipoSanguineo;
 import com.codigovermelho.atendimento.negocio.dominio.Urgencia;
 import com.codigovermelho.observabilidade.MetricasNegocio;
-import com.codigovermelho.repositories.InstituicaoRepository;
 import com.codigovermelho.repositories.RequisicaoRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,19 +22,13 @@ import java.util.NoSuchElementException;
 public class RequisicaoService {
     private final RequisicaoRepository requisicaoRepository;
     private final EmitirRequisicao emitirRequisicao;
-
-    public RequisicaoService(RequisicaoRepository requisicaoRepository,
-                             EmitirRequisicao emitirRequisicao) {
-        this.requisicaoRepository = requisicaoRepository;
-        this.emitirRequisicao = emitirRequisicao;
-    private final InstituicaoRepository instituicaoRepository;
     private final MetricasNegocio metricasNegocio;
 
     public RequisicaoService(RequisicaoRepository requisicaoRepository,
-                             InstituicaoRepository instituicaoRepository,
+                             EmitirRequisicao emitirRequisicao,
                              MetricasNegocio metricasNegocio) {
         this.requisicaoRepository = requisicaoRepository;
-        this.instituicaoRepository = instituicaoRepository;
+        this.emitirRequisicao = emitirRequisicao;
         this.metricasNegocio = metricasNegocio;
     }
 
@@ -50,13 +43,8 @@ public class RequisicaoService {
         var criada = emitirRequisicao.executar(new EmitirRequisicao.Comando(instituicaoId,
                 TipoSanguineo.valueOf(tipoSanguineo.name()), ComponenteSanguineo.valueOf(componente.name()),
                 volume, Urgencia.valueOf(nivelUrgencia.name()), observacoes));
-        return requisicaoRepository.findById(criada.id())
+        Requisicao salva = requisicaoRepository.findById(criada.id())
                 .orElseThrow(() -> new NoSuchElementException("Requisicao nao encontrada: " + criada.id()));
-        Instituicao instituicao = instituicaoRepository.findById(instituicaoId)
-                .orElseThrow(() -> new NoSuchElementException("Instituicao nao encontrada: " + instituicaoId));
-
-        Requisicao requisicao = new Requisicao(instituicao, tipoSanguineo, componente, volume, nivelUrgencia, observacoes);
-        Requisicao salva = requisicaoRepository.save(requisicao);
         metricasNegocio.requisicaoEmitida(salva);
         return salva;
     }
