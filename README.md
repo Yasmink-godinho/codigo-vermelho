@@ -193,7 +193,7 @@ O sistema utiliza regras de negócio para classificar a situação do estoque.
 
 ---
 
-## 🏗️ Arquitetura do Sistema
+## 🏗️ Arquitetura
 
 A aplicação é dividida em dois ecossistemas desacoplados que comunicam via JSON sobre HTTP:
 
@@ -224,6 +224,50 @@ A aplicação é dividida em dois ecossistemas desacoplados que comunicam via JS
             └─────────────────────┘   └─────────────────────┘
 ```
 
+### Contextos delimitados e camadas
+
+O backend é um monólito Spring Boot organizado por responsabilidades. O contexto
+DDD explicitamente delimitado é **`atendimento`**, isolado em
+`com.codigovermelho.atendimento`. Outras capacidades — como instituições,
+estoque, roteirização, telemetria e análise de consumo — permanecem organizadas
+nos pacotes existentes `controllers`, `services`, `models` e `repositories`;
+não são apresentadas como contextos DDD separados nesta entrega.
+
+No contexto `atendimento`, as camadas e suas localizações são:
+
+| Camada | Localização | Responsabilidade |
+|---|---|---|
+| Apresentação | `backend/src/main/java/com/codigovermelho/atendimento/apresentacao/` | Adaptador HTTP de entrada, incluindo `RequisicaoController`. |
+| Aplicação | `backend/src/main/java/com/codigovermelho/atendimento/negocio/aplicacao/` e `.../port/` | Casos de uso `EmitirRequisicao` e `AtenderRequisicao`, coordenados por portas. |
+| Domínio | `backend/src/main/java/com/codigovermelho/atendimento/negocio/dominio/` | Regras puras, estados, tipos, alocação e volume do atendimento. |
+| Infraestrutura / adaptadores | `backend/src/main/java/com/codigovermelho/atendimento/dados/` | Implementações das portas e configuração que integram domínio, persistência, estoque e roteirização. |
+
+O agregado formal do contexto tem raiz em
+[`Requisicao.java`](backend/src/main/java/com/codigovermelho/atendimento/negocio/dominio/Requisicao.java).
+O modelo associado está no mesmo pacote: [`Alocacao.java`](backend/src/main/java/com/codigovermelho/atendimento/negocio/dominio/Alocacao.java)
+representa a alocação vinculada à requisição e [`Volume.java`](backend/src/main/java/com/codigovermelho/atendimento/negocio/dominio/Volume.java)
+é seu Value Object de volume; `Alocacao` não é declarada como uma raiz de
+agregado independente.
+
+### Testes automatizados
+
+Na raiz do repositório, rode o backend e a validação do frontend com:
+
+```powershell
+.\backend\mvnw.cmd -f .\backend\pom.xml -B clean verify
+npm --prefix frontend run build
+npx --prefix frontend tsc --noEmit -p frontend\tsconfig.json
+```
+
+O `clean verify` executa **166 testes**, incluindo testes unitários de domínio
+e aplicação, testes de integração/HTTP e os **4 cenários BDD do Cucumber** em
+`backend/src/test/resources/features/atendimento/requisicao.feature`. O build
+Vite e a checagem TypeScript validam também o frontend.
+
+Documentação detalhada da Parte 3 — modelo DDD, invariantes, estratégia de
+testes e publicação: [Atendimento — DDD e entrega](docs/arquitetura/atendimento-ddd-e-entrega.md)
+e [índice de arquitetura](docs/arquitetura/).
+
 ---
 
 ## 🛠️ Tecnologias Utilizadas
@@ -250,6 +294,29 @@ A aplicação é dividida em dois ecossistemas desacoplados que comunicam via JS
 | **Logs e traces** | **Grafana Loki / Alloy e Grafana Tempo (OpenTelemetry)** | Centralização dos logs e rastreamento das requisições, com correlação log → trace |
 | **Visualização** | **Grafana** | Dashboards de aplicação e de infraestrutura, provisionados automaticamente |
 | **Nuvem (observabilidade)** | **Microsoft Azure (VM Ubuntu)** | Ambiente de observabilidade ligado 24h para acesso remoto |
+
+## 🤖 Uso de IA (`PO-CESAR-021` — Condicionado)
+
+A IA foi usada como apoio ao desenvolvimento e à documentação, sem substituir
+a revisão técnica:
+
+| Ferramenta | Finalidade |
+|---|---|
+| Assistente de IA integrado ao Copilot no VS Code | Apoiar a exploração do código existente, a análise de erros de build, a organização das explicações da arquitetura e a redação de documentação e cenários de teste. |
+| Git e revisão de diff | Conferir as alterações propostas e garantir que os arquivos modificados correspondessem ao escopo solicitado. |
+| Maven Wrapper, JUnit e Cucumber | Executar as verificações automatizadas do backend, inclusive os testes de domínio/aplicação e os cenários BDD. |
+| npm, Vite e TypeScript | Construir o frontend e verificar os tipos antes da publicação. |
+| GitHub Actions e Render | Automatizar o gate de testes, publicação da imagem e deploy; conferir a disponibilidade dos serviços publicados por smoke tests HTTP. |
+
+As saídas foram verificadas por revisão do diff (`git diff --check`), pelo
+`clean verify` verde (**166 testes**, incluindo 4 cenários Cucumber), pelo
+build e type-check do frontend, e pelo workflow
+[`build.yml`](.github/workflows/build.yml). A execução mais recente consultada,
+em push na `main`, concluiu com sucesso os jobs de testes, build/push da imagem
+no GHCR e deploy no Render ([execução #143](https://github.com/Yasmink-godinho/codigo-vermelho/actions/runs/46702860471)).
+Como smoke tests HTTP, o frontend e o endpoint de requisições da API responderam
+**200 OK** em `https://codigo-vermelho-1.onrender.com` e
+`https://codigo-vermelho.onrender.com/api/v1/requisicoes`.
 
 ---
 

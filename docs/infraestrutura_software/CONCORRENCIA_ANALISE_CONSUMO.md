@@ -1,39 +1,47 @@
-# Análise concorrente do consumo — Rota Vital / Código Vermelho
+﻿# AnÃ¡lise concorrente do consumo â€” Rota Vital / CÃ³digo Vermelho
 
-## 📌 Entrega 23/09
+## ðŸ“Œ Entrega 23/09
+## ðŸ“Œ AtualizaÃ§Ã£o 1: 04/11
+## ðŸ“Œ AtualizaÃ§Ã£o 2: 30/11
 
 ## 1. Justificativa
 
-### Operação escolhida
+### OperaÃ§Ã£o escolhida
 
-Painel descritivo US06: estatísticas agregadas de um histórico de consumo — soma, média, variância, desvio padrão e coeficiente de variação. Na escala nacional, é um relatório que pode atravessar milhões de registros de hospitais, calculado sobre dados já carregados na camada de aplicação.
+Painel descritivo US06: estatÃ­sticas agregadas de um histÃ³rico de consumo â€” soma, mÃ©dia, variÃ¢ncia, desvio padrÃ£o, coeficiente de variaÃ§Ã£o, mediana e percentil 95. Na escala nacional, Ã© um relatÃ³rio que pode atravessar milhÃµes de registros de hospitais, calculado sobre dados jÃ¡ carregados na camada de aplicaÃ§Ã£o.
 
 ### Candidatas avaliadas
 
-| Operação | Onde o tempo é gasto | Big-O | Particionável | Decisão |
+| OperaÃ§Ã£o | Onde o tempo Ã© gasto | Big-O | ParticionÃ¡vel | DecisÃ£o |
 |---|---|---|---|---|
-| Estatísticas agregadas do histórico (soma, média, variância) | Cálculo sobre dados já em memória (CPU) | O(n) | Sim, por soma parcial | **Escolhida** |
-| Cruzamento requisições × estoque | Depende do JOIN e dos índices no banco | — | — | Descartada: gargalo é a consulta SQL |
-| Ordenação de filas por prioridade | CPU | O(n log n) | Sim, por fatias e merge | Investigada em paralelo a esta entrega (ver observação ao fim da análise); não incluída no serviço final por falta de tempo para diagnosticar uma lentidão inesperada |
-| Detecção de duplicatas | Estrutura de hash global, sensível a memória | O(n) | Parcialmente | Descartada |
-| Validações em lote | Trabalho por registro muito leve | O(n) | Sim | Descartada: risco de custo de coordenação superar o ganho |
+| EstatÃ­sticas agregadas do histÃ³rico (inclui mediana e percentil 95) | CÃ¡lculo e ordenaÃ§Ã£o de dados em memÃ³ria (CPU) | O(n log n) | Sim, por ordenaÃ§Ã£o de fatias e merge | **Escolhida** |
+| Cruzamento requisiÃ§Ãµes Ã— estoque | Depende do JOIN e dos Ã­ndices no banco | â€” | â€” | Descartada: gargalo Ã© a consulta SQL |
+| OrdenaÃ§Ã£o de filas por prioridade | CPU | O(n log n) | Sim, por fatias e merge | Aplicada Ã  ordenaÃ§Ã£o dos valores para calcular mediana e percentil 95 |
+| DetecÃ§Ã£o de duplicatas | Estrutura de hash global, sensÃ­vel a memÃ³ria | O(n) | Parcialmente | Descartada |
+| ValidaÃ§Ãµes em lote | Trabalho por registro muito leve | O(n) | Sim | Descartada: risco de custo de coordenaÃ§Ã£o superar o ganho |
 
 ### Big-O e gargalo
 
-- **Sequencial:** soma e soma dos quadrados são calculadas em uma única passada pelo vetor. **O(n)** de tempo, O(1) de espaço adicional.
-- **Gargalo:** processamento. Os dados já estão na camada de aplicação (gerados em memória) e o tempo medido é gasto calculando, sem esperar banco ou rede.
-- **Particionável:** soma e soma dos quadrados são aditivas entre fatias disjuntas. Cada tarefa processa só a sua fatia contígua, sem escrita compartilhada, e a thread que atende a requisição agrega os resultados parciais só ao final. Como as somas usam `long` (inteiros), o resultado é exato e idêntico, em qualquer ordem de agregação — não há race condition.
-- **Com p threads:** cada fatia é processada em O(n/p); a agregação final custa O(p), desprezível.
+- **Sequencial:** `Arrays.sort` ordena o vetor em O(n log n); uma passada calcula soma e soma dos quadrados em O(n). O vetor gerado ocupa O(n) de memÃ³ria.
+- **Gargalo:** processamento. Os dados jÃ¡ estÃ£o na camada de aplicaÃ§Ã£o (gerados em memÃ³ria) e o tempo medido Ã© gasto calculando, sem esperar banco ou rede.
+- **ParticionÃ¡vel:** a ordenaÃ§Ã£o Ã© dividida em fatias independentes, sem escrita compartilhada. As estatÃ­sticas parciais sÃ£o agregadas ao final; como as somas usam `long`, a agregaÃ§Ã£o Ã© exata e nÃ£o tem race condition. As fatias ordenadas sÃ£o combinadas por merge k-way.
+- **Com p threads:** o custo de ordenaÃ§Ã£o das fatias Ã© aproximadamente O((n/p) log(n/p)); o merge sequencial custa O(n log p), alÃ©m da agregaÃ§Ã£o O(n).
 
-## 2. O serviço
+## 2. O serviÃ§o
 
 `GET /api/v1/analises/consumo`
 
-| Parâmetro | Valores | Padrão |
+| ParÃ¢metro | Valores | PadrÃ£o |
 |---|---|---|
 | `registros` | de 1 a 5.000.000 | `100000` |
 | `modo` | `sequencial` ou `threads` | `sequencial` |
 | `threads` | `2`, `4` ou `8` | `2` |
+
+O pool de workers Ã© compartilhado e sua capacidade mÃ¡xima Ã© configurada por
+`analise.thread-pool.size` em `application-dev.properties` (padrÃ£o: `8`). A
+propriedade pode ser sobrescrita ao iniciar a aplicaÃ§Ã£o ou a suÃ­te. O parÃ¢metro
+`threads` determina quantas fatias sÃ£o solicitadas; a resposta informa o nÃºmero
+efetivo de workers, limitado pela capacidade configurada.
 
 Exemplos:
 
@@ -42,42 +50,128 @@ GET http://localhost:8080/api/v1/analises/consumo?registros=100000&modo=sequenci
 GET http://localhost:8080/api/v1/analises/consumo?registros=1000000&modo=threads&threads=8
 ```
 
-Resposta: `modo`, `threads`, `registros`, `somaConsumo`, `media`, `variancia`, `desvioPadrao`, `coeficienteVariacao` e `tempoProcessamentoNanos`.
+Resposta: `modo`, `threads` (workers efetivos), `registros`, `somaConsumo`, `media`, `variancia`, `desvioPadrao`, `coeficienteVariacao`, `mediana`, `percentil95` e `tempoProcessamentoNanos`.
 
-Os dados são sintéticos e determinísticos, então todas as versões processam exatamente a mesma entrada.
+Os dados sÃ£o sintÃ©ticos e determinÃ­sticos, entÃ£o todas as versÃµes processam exatamente a mesma entrada.
 
 ### Corretude
 
-O teste `AnaliseConsumoServiceTest` compara todos os campos da resposta entre o modo sequencial e o modo com threads (2, 4 e 8), e passa: soma, média, variância, desvio padrão e coeficiente de variação são idênticos em todas as configurações, confirmando que não há race condition.
+O teste `AnaliseConsumoServiceTest` compara todos os campos da resposta entre o modo sequencial e as solicitaÃ§Ãµes paralelas com 4 e 8 threads: soma, mÃ©dia, variÃ¢ncia, desvio padrÃ£o, coeficiente de variaÃ§Ã£o, mediana e percentil 95 sÃ£o verificados como idÃªnticos, confirmando a corretude dos resultados.
 
-## 3. Medições
+## 3. MediÃ§Ãµes
 
-**Protocolo:** 3 chamadas de aquecimento e 10 chamadas medidas por configuração; usamos a mediana. Máquina com 10 núcleos e 12 processadores lógicos, servidor local, medição por script PowerShell. Speedup = tempo sequencial / tempo com threads.
+O teste `AnaliseConsumoServiceTest` mede o tempo total do mÃ©todo real com
+`System.currentTimeMillis()` (marcas de inÃ­cio/fim) e `System.nanoTime()`
+(duraÃ§Ã£o monotÃ´nica), alÃ©m do tempo interno retornado pelo serviÃ§o. O teste
+separado `cargaIoSimuladaEscalaComMaisWorkers` mede uma carga sintÃ©tica de
+80 tarefas com espera de 15 ms por tarefa, usando pools de 1, 4 e 8 workers,
+uma rodada de aquecimento e trÃªs rodadas medidas. Essa simulaÃ§Ã£o demonstra o
+benefÃ­cio de sobrepor espera bloqueante; nÃ£o altera o algoritmo de produÃ§Ã£o e
+nÃ£o deve ser confundida com um benchmark CPU-bound da anÃ¡lise de consumo.
+`FilaFefoIntegracaoTest` mede a consulta JPA/H2 e tambÃ©m nÃ£o representa um
+benchmark concorrente.
 
-**Tempo de processamento no servidor (`tempoProcessamentoNanos`)**
+Em cada repetiÃ§Ã£o da simulaÃ§Ã£o, o tempo Ã© medido com relÃ³gio monotÃ´nico. O uso
+do processo Ã© calculado pela diferenÃ§a de CPU time do processo dividida pelo
+tempo de parede e normalizada pelo nÃºmero de processadores lÃ³gicos disponÃ­veis.
+O heap usado Ã© `Runtime.totalMemory() - Runtime.freeMemory()` ao fim da
+repetiÃ§Ã£o; Ã© uma amostra do heap ocupado, nÃ£o o pico de memÃ³ria nem a memÃ³ria
+total do processo. O resultado reporta a mediana do tempo e do heap e a mÃ©dia
+dos percentuais de CPU das trÃªs repetiÃ§Ãµes. Esses valores sÃ£o medidas do teste
+na mÃ¡quina em que ele foi executado, nÃ£o estimativas de produÃ§Ã£o.
 
-| Registros | Sequencial (ms) | 2 threads (ms) | Speedup 2 | 4 threads (ms) | Speedup 4 | 8 threads (ms) | Speedup 8 |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100.000 | 0,087 | 0,564 | 0,15 | 0,848 | 0,10 | 0,865 | 0,10 |
-| 1.000.000 | 0,896 | 1,042 | 0,86 | 1,353 | 0,66 | 1,289 | 0,69 |
+### Como executar os cenÃ¡rios
 
-**Tempo de resposta do endpoint (visto pelo cliente)**
+No PowerShell, a partir de `backend`, execute:
 
-| Registros | Sequencial (ms) | 2 threads (ms) | Speedup 2 | 4 threads (ms) | Speedup 4 | 8 threads (ms) | Speedup 8 |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100.000 | 2,407 | 3,528 | 0,68 | 3,595 | 0,67 | 3,256 | 0,74 |
-| 1.000.000 | 8,326 | 10,006 | 0,83 | 9,670 | 0,86 | 10,460 | 0,80 |
+```powershell
+.\mvnw.cmd '-Dtest=AnaliseConsumoServiceTest' test
+```
 
-![Tempo e speedup](img/grafico_speedup.png)
+O teste cria pools independentes de 1, 4 e 8 workers para a simulaÃ§Ã£o; nÃ£o Ã©
+necessÃ¡rio reiniciar o contexto Spring nem alterar `analise.thread-pool.size`.
+As linhas `MEDICAO` e `MEDIANA` ficam em
+`backend/target/surefire-reports/TEST-*.xml`. A mediÃ§Ã£o do serviÃ§o real permanece
+separada e reflete a capacidade configurada no contexto.
 
-O gráfico usa o tempo de processamento no servidor. A linha tracejada é o speedup ideal; a linha horizontal em 1,0 marca o ponto de equilíbrio entre sequencial e threads.
+### Resultados da carga I/O simulada
 
-## 4. Análise
+MediÃ§Ãµes de uma execuÃ§Ã£o do teste, com 80 tarefas, 15 ms de espera simulada por
+tarefa, uma rodada de aquecimento e trÃªs repetiÃ§Ãµes medidas. Os tempos sÃ£o
+medianas; CPU Ã© a mÃ©dia normalizada do tempo de CPU do processo e memÃ³ria Ã© a
+mediana do heap ocupado ao fim das repetiÃ§Ãµes. Os valores foram medidos pelo
+teste; nÃ£o foram extrapolados para a operaÃ§Ã£o de produÃ§Ã£o.
 
-Nenhuma configuração com threads superou a versão sequencial: todos os speedups ficaram abaixo de 1, tanto no tempo de processamento quanto no tempo de resposta do endpoint. Com 1 milhão de registros, o melhor caso (2 threads) chegou perto do sequencial (0,86×), mas ainda foi mais lento; com 100 mil registros, a perda foi grande (0,10–0,15×). A causa é a natureza da operação: somar e calcular variância sobre um vetor é O(n) e, mesmo com 1 milhão de registros, o cálculo sequencial leva menos de 1 milissegundo. Criar o pool de threads, dividir o trabalho em tarefas, despachá-las e agregar os resultados parciais custa mais do que o próprio cálculo, então o paralelismo só adiciona sobrecarga. Isso ilustra na prática a Lei de Amdahl em um caso extremo: quando a fração paralelizável do trabalho é muito pequena em relação ao tempo total, e o tempo total já é minúsculo, não há operação de coordenação que compense.
+| CenÃ¡rio | NÂ° de Threads | Tempo Total (s) | Uso MÃ©dio de CPU (%) | MemÃ³ria (MB) |
+|---|---:|---:|---:|---:|
+| Simulada I/O â€” sequencial | 1 | 1,263 | 0,103 | 55,311 |
+| Simulada I/O â€” concorrente 4t | 4 | 0,315 | 0,137 | 56,093 |
+| Simulada I/O â€” concorrente 8t | 8 | 0,156 | 0,558 | 56,880 |
 
-A Big-O não mudou entre as versões: ambas são O(n). O trabalho total realizado é o mesmo; threads não reduzem a quantidade de operações, apenas tentam distribuí-las entre núcleos e, aqui, essa distribuição não compensou o custo de coordenação. 
-Na Mesa DJ, as threads davam concorrência: vários eventos em andamento, alternando enquanto esperam, o que melhora a responsividade mesmo com um só núcleo disponível. Aqui o objetivo era paralelismo: dividir um único volume de trabalho entre núcleos para terminar mais rápido. Os resultados mostram que paralelismo só compensa quando o trabalho por fatia é grande o bastante para superar o custo fixo de criar e coordenar as threads, o que não é o caso desta operação, mas seria o caso de operações mais pesadas, como ordenação, agregações com maior custo por elemento, ou lotes ainda maiores. 
-Quando o volume crescer o bastante para que o cálculo em si passe a dominar (registros maiores, estatísticas mais caras, ou consolidação de múltiplos históricos), o caminho de evolução é sair de uma única JVM: tirar o relatório da requisição síncrona, processar em lote com workers escaláveis horizontalmente, particionados por hospital e período, e manter os agregados prontos em cache ou em uma tabela atualizada periodicamente, em vez de recalcular tudo a cada requisição. Esse é o gancho para a Unidade 2. 
+MediÃ§Ã£o local em JDK 25, com 12 processadores lÃ³gicos visÃ­veis Ã  JVM. Os valores
+estÃ£o arredondados a trÃªs casas decimais; a CPU foi normalizada pelo total de
+processadores lÃ³gicos e o heap usado foi coletado ao fim das repetiÃ§Ãµes. Os
+valores variam com a mÃ¡quina e carga do sistema; em outra mÃ¡quina, execute a
+suÃ­te novamente antes de substituir estes resultados.
 
-**Observação:** o grupo tentou estender a operação para incluir mediana e percentil 95 (que exigem ordenar o vetor, O(n log n), um caso com mais chance de ganho mensurável). A implementação, ordenação por fatias em paralelo seguida de merge k-way, funcionou corretamente (mesmo resultado em ambos os modos, confirmado por teste), mas apresentou uma lentidão inesperada e instável na etapa de merge, não explicada pelas causas mais comuns (array compartilhado entre threads, recriação do pool a cada chamada, pool subdimensionado). A hipótese mais provável éa pressão de coleta de lixo pela alocação repetida de arrays grandes a cada requisição. Não incluímos essa versão na entrega por não termos conseguido isolar a causa com confiança dentro do prazo.
+EvidÃªncias visuais existentes de execuÃ§Ã£o da API e dos containers (nÃ£o sÃ£o
+capturas de benchmark):
+
+![Containers de API e banco em execuÃ§Ã£o](evidencias/imagens-evidencias/e1-compose-ps.png)
+
+![API respondendo via HTTP](evidencias/imagens-evidencias/e1-api-ok.png)
+
+## 4. AnÃ¡lise
+
+Threads concorrentes permitem que vÃ¡rias tarefas estejam em andamento, mas nÃ£o
+significam necessariamente que estejam executando ao mesmo tempo. O escalonador
+do sistema operacional alterna as threads executÃ¡veis nos processadores lÃ³gicos;
+essa troca de contexto salva e restaura estado de execuÃ§Ã£o e consome tempo de
+CPU. Se houver mais workers prontos do que nÃºcleos disponÃ­veis, haverÃ¡ disputa
+por CPU e mais trocas de contexto. Durante espera de I/O, uma thread bloqueada
+cede o processador e outra pode avanÃ§ar; isso melhora o throughput ao sobrepor
+esperas. A simulaÃ§Ã£o do teste representa esse caso com `Thread.sleep(15)`, nÃ£o
+com uma chamada real de I/O.
+
+Com vÃ¡rios nÃºcleos disponÃ­veis, fatias independentes podem executar
+simultaneamente em nÃºcleos distintos. O limite de ganho depende do nÃºmero de
+nÃºcleos fÃ­sicos/lÃ³gicos disponÃ­veis, do custo de criar e agendar tarefas, da
+sincronizaÃ§Ã£o e da etapa sequencial de merge. Hyper-threading/SMT oferece
+processadores lÃ³gicos, mas nÃ£o equivale a duplicar nÃºcleos fÃ­sicos. Por isso,
+8 workers nÃ£o garantem ser mais rÃ¡pidos que 4: workers acima da capacidade
+paralela Ãºtil podem aumentar a contenÃ§Ã£o, o custo de escalonamento e a pressÃ£o
+de memÃ³ria.
+
+O speedup foi calculado com os tempos medianos da mesma simulaÃ§Ã£o:
+$S = T_1 / T_p$, onde $T_1$ Ã© o tempo total com um worker e $T_p$ Ã© o tempo com
+$p$ workers. Para 4 workers, $S = 1,263 / 0,315 \approx 4,01$; para 8 workers,
+$S = 1,263 / 0,156 \approx 8,08$. Ambos sÃ£o maiores que 1, e a sequÃªncia
+observada foi $T_1 > T_4 > T_8$. O resultado Ã© coerente com a sobreposiÃ§Ã£o de
+esperas independentes: a duraÃ§Ã£o de parede cai enquanto a CPU mÃ©dia permanece
+abaixo de 1% da capacidade lÃ³gica total. NÃ£o Ã© evidÃªncia de aceleraÃ§Ã£o CPU-bound
+por nÃºcleos nem um speedup medido no serviÃ§o de anÃ¡lise de produÃ§Ã£o. A
+simulaÃ§Ã£o Ã© intencionalmente limitada a tarefas com espera bloqueante; para
+medir paralelismo CPU-bound seriam necessÃ¡rios dados maiores/carga de CPU e uma
+mediÃ§Ã£o especÃ­fica sem `sleep`.
+
+A CPU e heap informados foram medidos pelo teste e se referem ao processo de
+testes inteiro na janela medida. O aumento de heap usado com mais workers Ã© uma
+observaÃ§Ã£o desta execuÃ§Ã£o, nÃ£o uma previsÃ£o do consumo em produÃ§Ã£o. Na
+simulaÃ§Ã£o, a parcela serial inclui a submissÃ£o e coleta dos resultados; na
+anÃ¡lise real, geraÃ§Ã£o dos dados e merge tambÃ©m compÃµem a parcela serial e
+limitam o ganho conforme a Lei de Amdahl.
+
+O processamento de uma fila FEFO Ã© uma operaÃ§Ã£o de consulta ao banco e sua
+latÃªncia sofre influÃªncia de I/O, Ã­ndices, banco e transaÃ§Ã£o; nÃ£o deve ser
+interpretada como a mediÃ§Ã£o CPU-bound da anÃ¡lise de consumo. O teste de
+integraÃ§Ã£o registra o tempo da consulta, mas nÃ£o introduz paralelismo inexistente
+na implementaÃ§Ã£o da fila.
+
+Quando o volume e o custo por registro forem suficientemente altos, medir
+repetidamente Ã© essencial para verificar se a reduÃ§Ã£o do tempo de CPU compensa a
+coordenaÃ§Ã£o e a memÃ³ria adicional. Para cargas maiores ou relatÃ³rios fora da
+requisiÃ§Ã£o sÃ­ncrona, o caminho de evoluÃ§Ã£o Ã© processar em lote com workers
+escalÃ¡veis horizontalmente, particionados por hospital e perÃ­odo, e manter os
+agregados prontos em cache ou em uma tabela atualizada periodicamente.
+
+**ObservaÃ§Ã£o:** os resultados de speedup desta seÃ§Ã£o se referem exclusivamente Ã  carga I/O simulada no teste. NÃ£o devem ser confundidos com as mediÃ§Ãµes histÃ³ricas do algoritmo de anÃ¡lise, que inclui ordenaÃ§Ã£o por fatias e merge k-way para obter mediana e percentil 95. Uma comparaÃ§Ã£o vÃ¡lida de desempenho da operaÃ§Ã£o real exige medir novamente essa carga separadamente.
